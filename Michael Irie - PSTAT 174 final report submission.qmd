@@ -1,0 +1,1184 @@
+---
+title: "Forecasting Global Atmospheric Methane Concentration"
+author: "Michael Irie"
+date: "December 4, 2026"
+format:
+  pdf:
+    fontsize: 10pt
+    geometry: margin=0.75in
+    linestretch: 1.0
+    fig-width: 7
+    fig-height: 3.5
+execute:
+  warning: false
+  message: false
+---
+
+## Abstract
+This project analyzed monthly global atmospheric methane concentrations from January 2008 to December 2024. Using SARIMA (seasonal auto regressive integrated moving average models), we captured the overall trend and seasonal pattern of the times series data, forecasting 12 months. The data was divided 192 observations into two sets, one training set that contained 180 observations and then the testing set of 12 observations. Through analyzing the the time series, there was a clear upward trend and annual seasonality addressed through differencing at the lags 1 and 12. Several models were analyzed, with the final model that was selected being ${SARIMA(0,1,3)\times(0,1,1)_{12}}$, where the second nonseasonal moving average coefficient was fixed at zero, Although the model consistently overestimated methane concentration & residuals were not normal, the results are suitable in it's predictability for forecasting.
+
+## Introduction
+Methane being a greenhouse gas that contributes to global warming & climate change, monitoring & forecasting he concentrations in the atmosphere allow us to prepare and do better in the long term if we are knowledgeable about it. Since methane concentrations follow long term trends and seasonal fluctuations, time series will be the our approach to understand the patterns and use those patterns to predict future concentrations before it happens.
+
+The data set used for the project was put together by National Oceanic and Atmosphere Administration (NOAA) Global Monitoring Laboratory. In the data set itself, it contains the monthly atmospheric methane concentrations measure in parts per billion. It ranged from the years of January 2008 to December 2024, where the year of 2024 was used as the training set, while the remaing years were used as testing set.
+
+The overall goal of this project was to find the SARIMA model that could predict and account for trend, seasonality, and auto correlation present in the methane concentration time series data. Through data analysis in seasonal decomposition, differing, model identification, parameter estimation, and residual diagnostic, our final selected model of ${SARIMA(0,1,3)\times(0,1,1)_{12}}$ was used to forecast the methane concentrations for 2024. Although the data was forecasted to be greater than the actual data consistently, all of the data fell within the 95% confidence interval, and it followed the same trend and fluctuations that the true values had.
+
+
+# Our Initial Time series data from NOAA 
+
+
+```{r, echo=FALSE}
+#| fig-width: 7
+#| fig-height: 3
+
+
+#loading in data set
+url <- "https://gml.noaa.gov/webdata/ccgg/trends/ch4/ch4_mm_gl.txt"
+download.file(url, "ch4_mm_gl.txt")
+
+#creating table
+methane <- read.table("ch4_mm_gl.txt", comment.char = "#",
+                      col.names = c("year", "month", "decimal", "average",
+                                    "average_unc", "trend", "trend_unc"))
+#Creating subset of whole data
+methane <- subset(methane, year >= 2008 & year <= 2024)
+
+#creating time series
+ch4 <- ts(methane$average, start = c(2008, 1), frequency = 12)
+plot(ch4, main = " Monthly Global Atmospheric Methan Concentrations",
+     xlab = "Year", ylab = "Atmospheric methane (ppb)")
+```
+## Training & Testing Data sets
+
+First we will create our training and test data set's out of the original data set, and plot/analyze our training data
+ 
+ 
+```{r, echo=FALSE, fig.width=9, fig.height=3}
+# Training: January 2008 through December 2023
+ch4_train  <- window(ch4, end = c(2023, 12))
+
+# Testing: January through December 2024
+ch4_test  <- window(ch4, start = c(2024, 1))
+
+par(mfrow = c(1,3))
+
+# plot training set
+plot(ch4_train, main = "Training Set Series Plot")
+fit <- lm(ch4_train ~ time(ch4_train))
+abline(fit, col = "red")
+abline(h=mean(ch4_train), col="blue")
+
+# Histogram of training data
+hist(ch4_train,
+     col = "lightblue",
+     main = "Histogram of Training Data",
+     xlab = "Methane Concentration (ppb)")
+
+# ACF of training data
+acf(as.numeric(ch4_train),
+    lag.max = 50,
+    main = "ACF of Training Data")
+
+par(mfrow = c(1,1))
+```
+Analysis of the Training Set Time Series:
+
+i) The graph shows a strong and positive upward trend in global atmospheric methane concentration. The red trend line shows a positive slope, with the blue mean line showing a constant not being flucuated around.
+
+ii) There is a clear season pattern suggesting s=12, providing evidence for differencing at lag 12. Magnitude of the seasonal fluctuations look relatively constant over time, thus variance is roughly proportional over time. This indicates that a transformation may not be necessary for our model, but we will still check.
+
+iii) There is also no large sharp changes in the model, but we do see that near after 2020, the model increases at the end of the training period. This graph also appears nonstationary as due to the upward trend and annual seasonality. Stable variance means we will proceed without testing any transformation, unless it becomes unstable after differencing.
+
+The Histogram displays a slightly right-skewed, which could be due to the overall increasing trend in the time series. The ACF shows a very strong positive autocorellations that decay slowlly as lag increases over time, with no clear cutoff. This slow decay provides further evidence that this series is nonstationary. 
+
+## Seasonal Decomposition
+
+We will proceed without a transformation and plot our seasonal decomposition
+```{r, echo=FALSE}
+#Decomposition plots
+ch4_decomp <- decompose(ch4_train, type = "additive")
+
+plot(ch4_decomp)
+```
+
+The trend component that shows a persistent increase in atmospheric methane concentration indicates that the mean is non constant and reason to do regular differencing at lag 1. The seasonal component also appears to happen annually, suggesting s=12, and suggests season differencing at lag 12.
+
+## Differencing our training set
+
+We first will begin by checking the variance before we difference.
+
+```{r}
+#Variance Before differencing
+var(ch4_train)
+```
+
+Now that we know the variance before, let's see how it changes as we difference our data set by lag 12
+
+```{r, echo=FALSE, fig.width=9, fig.height=3}
+
+par(mfrow = c(1,2))
+
+# diff lag 12
+
+ch4_d12 <- diff(ch4_train, lag = 12)
+
+
+plot(ch4_d12, main = "X_t differenced at lag 12")
+fit_d12 <- lm(ch4_d12 ~ time(ch4_d12))
+abline(fit_d12, col = "red")
+abline(h=mean(ch4_d12), col="blue")
+# ACF plot
+acf(as.numeric(ch4_d12),
+    lag.max = 40,
+    main = "ACF After Lag 12")
+
+par(mfrow = c(1,1))
+```
+
+```{r}
+# Mean and variance
+mean(ch4_d12)
+var(ch4_d12)
+```
+Analysis of seasonal differencing at lag 12:
+
+In the time series plot, we see there is no longer a seasonal pattern, but there is still a noticeable upward trend seen represented by the red trend line in the data. The lack of fluctuation around the blue mean line also indicates that the mean is changing over time. The variance also remains stable during the periods. Variance also decreased drastically from 1750.706 to 18.27176.
+
+In the ACF plot, we still see a slow decay after seasonal differencing all the way til lag 23, and there is no clear annual repeating pattern in the ACF as well. This large positive auto correlations suggest the series is non stationary still.
+
+## Now we will look at additional regular differencing at lag 1
+
+```{r, echo=FALSE, fig.width=9, fig.height=3}
+#Regular Diffencing at lag 1
+ch4_d1 <- diff(ch4_d12, lag = 1)
+
+par(mfrow = c(1,2))
+
+
+# Time series plot
+plot(ch4_d1,
+     main = "Differencing at Lags 12 and 1",
+     xlab = "Time",
+     ylab = "Differenced Methane")
+
+# Trend and mean lines
+fit_d1 <- lm(ch4_d1 ~ time(ch4_d1))
+abline(fit_d1, col = "red")
+abline(h = mean(ch4_d1), col = "blue")
+
+# ACF
+acf(as.numeric(ch4_d1),
+    lag.max = 40,
+    main = "ACF After Lags 12 and 1")
+
+par(mfrow = c(1,1))
+
+```
+
+```{r}
+#variance
+mean(ch4_d1)
+var(ch4_d1)
+```
+Analysis of differencing at lags 12 and 1:
+
+The remaining upward trend in the time series plot is gone after differencing at lag 1. The red regression line is also approximately at zero, overlapping with the blue mean line. It is also relatively stable variance throughout with no clear trends of recurring seasonal patterns. Variance also again decreased from 18.27176 to 1.99717, while remaining stable thereby we do not need a transformation.
+
+There is still significant auto correlations at lags such as 1, 2, 3, 12, and 15, but there is no longer a persistent decay. Variance was also reduced significantly on the difference and the series is now centered around 0.
+
+# Check for overdifferencing
+
+We will now test for further differencing to see if we can improve our model further. We will test seasonal differencing twice, lag 12 once & lag 1 twice, lag 12 twice and lag 1 once, and lag 12 twice and lag 1 twice.
+```{r, echo=FALSE}
+# Seasonal differencing twice
+ch4_d12_2 <- diff(ch4_d12, lag = 12)
+
+# Lag 12 once and lag 1 twice
+ch4_d2 <- diff(ch4_d1, lag = 1)
+
+# Lag 12 twice and lag 1 once
+ch4_d12_2_d1 <- diff(ch4_d12_2, lag = 1)
+
+# Lag 12 twice and lag 1 twice
+ch4_d12_2_d2 <- diff(ch4_d12_2_d1, lag = 1)
+
+```
+
+```{r}
+
+# Compare variances
+var(ch4_d12_2)
+var(ch4_d2)
+var(ch4_d12_2_d1)
+var(ch4_d12_2_d2)
+
+```
+
+As we can see, the variance of all options increased. This indicates overdifferencing, so we will proceed with our current model of differencing lag 1 and 12 once.
+
+## Checking Gaussian
+
+```{r, echo=FALSE}
+# Check data looks roughly normal on histogram after differencing
+hist(ch4_d1, density = 20, breaks = 20, 
+     col = "light blue", xlab ="", 
+     main = "CH4 levels differenced at lags 12 and 1",
+     prob = TRUE)
+curve(dnorm(x, mean(ch4_d1), sqrt(var(ch4_d1))), add=TRUE)
+```
+
+The above curve looks approximately bell shape and normally distributed, with only a little peaking out by the bars. With the mean centered around 0, and only a few extreme observations (-4), this dsitribution is approximately normal.
+
+
+## Model Identification
+```{r, echo=FALSE}
+
+par(mfrow = c(1,2))
+
+# ACF of differenced data
+acf(as.numeric(ch4_d1),
+    lag.max = 40,
+    main = "ACF of Differenced CH4")
+
+# PACF of differenced data
+pacf(as.numeric(ch4_d1),
+     lag.max = 40,
+     main = "PACF of Differenced CH4")
+
+par(mfrow = c(1,1))
+```
+
+The ACF graph shows a significant positive autocorrelation at lag 1, followed two significant negative auto correlations at lags 2 and 3. Following that the auto correlations decrease. This gives motivation for a nonseasonal MA(3) and other simpler MA models. The large autocorrelation at lag 12 also suggests a seasonal MA(1) component. with lags 13-15 showing the interactions between seasonal & non-seasonal components.
+
+The PACF graph shows significant lags for the first 5 lags, with significant spikes at lags 
+9,10,11 and 23.This suggests that moving average models should be investigated instead of just autoregressive ones.
+
+This creates the possible values and combinations for the models:
+
+p = 0, 1, 2, 3 - Due to significant early PACF values
+d = 1 - Due to Regular differencing
+q = 0, 1, 2, 3 - Due to Significant ACF at lags 1,2,3
+P = 0, 1 - Due to alternative seasonal AR structure
+D = 1 - Due to Seasonal differencing removing of pattern
+Q = 0, 1 - due to Strong ACF at lag 12
+s = 12 - Monthy observations
+
+As a result of all these combinations, these are the Candidate models I would like the test first:
+
+Candidate 1: $SARIMA(0,1,3)\times(0,1,1)_{12}$ - Significant ACF at lags 1-3 & 12
+
+Candidate 2: $SARIMA(0,1,2)\times(0,1,1)_{12}$ - simpler MA alternative
+
+Candidate 3: $SARIMA(0,1,1)\times(0,1,1)_{12}$ - parsimonious MA candidate
+
+Candidate 4: $SARIMA(2,1,)\times(0,1,1)_{12}$ - Strong PACF at both lags 1 & 2
+
+Candidate 5: $SARIMA(3,1,0)\times(0,1,1)_{12}$ - Alternative AR structure
+
+Candidate 6: $SARIMA(1,1,1)\times(0,1,1)_{12}$ - Mix ARMA model
+
+Candidate 7: $SARIMA(0,1,3)\times(1,1,0)_{12}$ - Alternative seasonal AR structure
+
+```{r, echo = FALSE}
+library(qpcR)
+
+# Candidate 1
+fit1 <- arima(ch4_train,
+              order = c(0,1,3),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 2
+fit2 <- arima(ch4_train,
+              order = c(0,1,2),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 3
+fit3 <- arima(ch4_train,
+              order = c(0,1,1),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 4
+fit4 <- arima(ch4_train,
+              order = c(2,1,0),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 5
+fit5 <- arima(ch4_train,
+              order = c(3,1,0),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 6
+fit6 <- arima(ch4_train,
+              order = c(1,1,1),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 7
+fit7 <- arima(ch4_train,
+              order = c(0,1,3),
+              seasonal = list(order = c(1,1,0), period = 12),
+              method = "ML")
+
+# AICc comparison
+AICc(fit1)
+AICc(fit2)
+AICc(fit3)
+AICc(fit4)
+AICc(fit5)
+AICc(fit6)
+AICc(fit7)
+
+```
+
+Analyzing the model out two best performing models are Candidate 1 and Candidate 7, with AICc's of 359.6979 & 391.7179 respectfully. In these models we see that as we increase the nonseasonal MA order from 1 to 3 that this results is a substantial decreases in AICc. It is also worth mentioning that if the model contained only nonseasonal AR components, they performed worse than those containing nonseasonal MA components. Since Candidate 1 performed better than Candidate 7, we can conclude that seasonal MA(1) is more appropriate than seasonal AR(1) in our models. Candidate 1 was substantially better than 7 too, being 32.02 AICc lower.
+
+# Selecting Two Models
+
+For the two models we will select to analyze, we will choose Candidate 1 and Candidate 7 as our preferred models of choice. It is worth mentioning that they both have four total AR/MA so there is no advantage in terms of parsimony.
+
+```{r}
+# Candidate 1
+fit1
+
+# Candidate 7
+fit7
+
+```
+
+Through analyzing these coefficients we see that the absolute values of MA1, MA3, and SMA1 in are over twice their own standard errors, suggesting statistical significance at a 5% significance level. This however is not the case for MA2, who is not statistically significant. So therefore, we will now investigate setting MA2 to zero in order to generate a more parsimonious model.
+
+```{r}
+# Adjusted Candidate 1
+fit1_fixed <- arima(ch4_train,
+                   order = c(0,1,3),
+                   seasonal = list(order = c(0,1,1),
+                                   period = 12),
+                   fixed = c(NA, 0, NA, NA),
+                   method = "ML")
+
+fit1_fixed
+
+# Adjusted Candidate 7
+fit7_fixed <- arima(ch4_train,
+                   order = c(0,1,3),
+                   seasonal = list(order = c(1,1,0),
+                                   period = 12),
+                   fixed = c(NA, 0, NA, NA),
+                   method = "ML")
+
+fit7_fixed
+
+# Compare AICc
+AICc(fit1)
+AICc(fit1_fixed)
+
+AICc(fit7)
+AICc(fit7_fixed)
+```
+By removing the MA2 component from both models, we see improvement in both. In both models, the AICc decreased from it's original value while the other estimated coefficients still remained over twice their own standard deviations. This means that removing MA2 is the appropriate move under the principle of parsimony. These will be our new adjusted models going forward.
+
+## Stationarity & Invertibility
+
+For Adjusted Candidate 1, the model only contains moving average components. This means that adjusted differenced process is automatically stationary. It's seasonal component is also invertible $|\Theta_1| = |-0.7783| = 0.7783 < 1$, the seasonal MA component is invertible. For calculating the nonseasonal MA component we need to calculate the roots of $1+1.3785z-0.4402z^3=0$, which we can plot
+
+```{r, echo=FALSE}
+source("plot.roots.R")
+
+# Nonseasonal MA roots of Candidate 1
+ma_roots1 <- polyroot(c(1, 1.3785, 0, -0.4402))
+
+ma_roots1
+Mod(ma_roots1)
+
+plot.roots(NULL, ma_roots1,
+           main = "MA Roots of Adjusted Candidate 1")
+```
+The graph confirms the that the nonseasonal MA component of Candidate 1 is invertible, since the red points are the roots and they are outside the unit circle. This means both moving average components are invertible
+
+# Testing for adjusted candidate 7
+
+Since Candidate 7 contains a seasonal auto regressive component, we have to check its seasonal AR coefficient for stationarity. $|\Phi_1| = |-0.4691| = 0.4691 < 1$, this means that Candidate 7 satisfies the stationarity condition. To check the invertibility, we also have to check the roots like we did with Candidate 7.
+```{r, echo=FALSE}
+# Nonseasonal MA roots of Candidate 7
+ma_roots7 <- polyroot(c(1, 1.3684, 0, -0.4342))
+
+ma_roots7
+Mod(ma_roots7)
+
+plot.roots(NULL, ma_roots7,
+           main = "MA Roots of Adjusted Candidate 7")
+```
+
+Since this graph shows all three red points inside the unit circle, the nonseasonal MA component satisfies the invertibility condition. Since seasonal AR coefficient also satisfied, Candidate 7 is both stationary and invertible.
+
+
+## Diagnostic Check
+
+Since both models are invertible and stationary, we will run a residual diagnostic check.
+
+```{r, echo=FALSE}
+res_1 <- residuals(fit1_fixed)
+
+par(mfrow = c(2,2))
+
+# Residual time series plot
+plot(res_1, main = "Residuals of Candidate 1",
+     ylab = "Residuals", xlab = "Time")
+
+# Trend and mean lines
+fit_res1 <- lm(res_1 ~ time(res_1))
+abline(fit_res1, col = "red")
+abline(h = mean(res_1), col = "blue")
+
+# Histogram with normal density curve
+hist(res_1, density = 20, breaks = 20,
+     col = "lightblue", prob = TRUE,
+     main = "Histogram of Residuals")
+
+m <- mean(res_1)
+std <- sqrt(var(res_1))
+
+curve(dnorm(x, m, std), add = TRUE)
+
+# Normal Q-Q plot
+qqnorm(res_1, main = "Normal Q-Q Plot")
+qqline(res_1, col = "red")
+
+par(mfrow = c(1,1))
+
+mean(res_1)
+var(res_1)
+```
+
+Analyzing the residual time series plot, the residuals fluctuate around zero. The red trend line and blue mean line are basically overlapping and there is no obvious upward, downward, or seasonal trend/pattern. The variance remains consistent except at one point around 2009, other than that it is consistent. The Histogram shows approximately a bell sahped distribution, with most the observations falling in the curve. The extreme negative residual however does create a long tail in the normal curve, suggesting potentially non normality. The QQ plot shows the red line that follows the residuals pretty close indicating approximate normality. but there is an extreme negative residual we see at the tail.
+
+Now we will analyze the residual ACF & PACF
+```{r, echo=FALSE}
+par(mfrow = c(1,2))
+
+# Residual ACF
+acf(as.numeric(res_1),
+    lag.max = 40,
+    main = "ACF of Candidate 1 Residuals")
+
+# Residual PACF
+pacf(as.numeric(res_1),
+     lag.max = 40,
+     main = "PACF of Candidate 1 Residuals")
+
+par(mfrow = c(1,1))
+```
+The ACF plot shows no significant auto correlations outside of lag 0. Since all previous significant auto correlations are gone this shows Candidate 1 captured the autocorrelation structure of the differences methane data. The PACF almost does the same except with the PACF plot having slightly exceeded the lower boundary. However since there are so many lags, this spike isn't concerning as there is no systematic pattern.
+
+## Performing the Statistcal Tests
+```{r, echo=FALSE}
+# Shapiro-Wilk test
+shapiro.test(res_1)
+
+# Box-Pierce test
+Box.test(res_1,
+         lag = 12,
+         type = "Box-Pierce",
+         fitdf = 3)
+
+# Ljung-Box test
+Box.test(res_1,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 3)
+
+# McLeod-Li test
+Box.test(res_1^2,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 0)
+
+```
+Since the P-value is smaller than .05 for Shapiro-Wilk test, we reject normality. This is consistent with our plot, but the large negative deviation in the residual has most of the reason for the rejection of normality. The Box-Pierce test fails to reject at .05, thus there is insuffience evidence of remaining autocorrelation through lag 12. The Ljung-Box test fails to reject as well, indicating that Candidate 1 captures the temporal dependence in the data.The McLeod-Li test fails to reject too, indicating there is insufficient evidence of heteroskedasticity. Although normality violation is violated, there was no significant auto correlation or evidence of dependence in their squared values through lag 12. 
+
+# Yule Walker Test
+
+```{r, echo=FALSE}
+ar(res_1,
+   aic = TRUE,
+   order.max = NULL,
+   method = "yule-walker")
+```
+The Yule-Walker test confirms there is no evidence from this procedure that additional auto regressive terms are necessary to model the residuals. Overall this model is still very good, with the only downside being it's limitation of the rejection of normality which could have be influenced by the extreme negative residual observed. Since white noise doesn't have to be normally distributed, it still remains a strong candidate.
+
+# Checking Candidate
+
+```{r, echo=FALSE}
+# Extract residuals
+res_7 <- residuals(fit7_fixed)
+
+par(mfrow = c(2,2))
+
+# Residual time series plot
+plot(res_7,
+     main = "Residuals of Candidate 7",
+     ylab = "Residuals",
+     xlab = "Time")
+
+# Trend and mean lines
+fit_res7 <- lm(res_7 ~ time(res_7))
+abline(fit_res7, col = "red")
+abline(h = mean(res_7), col = "blue")
+
+# Histogram with normal density curve
+hist(res_7,
+     density = 20,
+     breaks = 20,
+     col = "lightblue",
+     prob = TRUE,
+     main = "Histogram of Residuals")
+
+m <- mean(res_7)
+std <- sqrt(var(res_7))
+
+curve(dnorm(x, m, std), add = TRUE)
+
+# Normal Q-Q plot
+qqnorm(res_7, main = "Normal Q-Q Plot")
+qqline(res_7, col = "red")
+
+par(mfrow = c(1,1))
+
+# Mean and variance
+mean(res_7)
+var(res_7)
+
+```
+Candidate 7 graphs are the similar observations by those in Candidate 1. There is one large negative residual in all the models that influence the skewness, that could be in violation of normality.
+
+
+
+```{r, echo=FALSE}
+# Residual ACF and PACF
+par(mfrow = c(1,2))
+
+acf(as.numeric(res_7),
+    lag.max = 40,
+    main = "ACF of Candidate 7 Residuals")
+
+pacf(as.numeric(res_7),
+     lag.max = 40,
+     main = "PACF of Candidate 7 Residuals")
+
+par(mfrow = c(1,1))
+
+```
+
+In the ACF graph, while most of the residuals fall within the 95% confidence interval we do see a significant negative autocorrelation at lag 12. This suggest seasonal dependence that still remains, that wasn't present in Candidate 1. In the PACF graph, we see two spikes at 12 and 24, suggesting there is also seasonal lags and potentially seasonal dependence.
+
+
+
+```{r, echo=FALSE}
+# Shapiro-Wilk test
+shapiro.test(res_7)
+
+# Box-Pierce test
+Box.test(res_7,
+         lag = 12,
+         type = "Box-Pierce",
+         fitdf = 3)
+
+# Ljung-Box test
+Box.test(res_7,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 3)
+
+# McLeod-Li test
+Box.test(res_7^2,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 0)
+
+
+# Yule-Walker estimation
+ar(res_7,
+   aic = TRUE,
+   order.max = NULL,
+   method = "yule-walker")
+```
+
+Candidate 7 had very similar results in similar to that of Candidate 1 when looking at the tests. It rejected normality, fail to reject remaining autocorrelation, fail to reject residual autocorrelations through lag 12 are zero, and fail to reject autocorellation in the squared residuals, and had an AR(0) for residuals.
+
+# Conclusion of Final mathematical Model
+
+Although both violated normality assumptions, Candidate 1 is the better overall model. The lack of normality is the only limitation we have when constructing prediction intervals. It has a lower AICc and a lower estimated innovation variance, also exhibiting way less apparent seasonal dependence in its residuals.
+
+Thus the final mathematical model is : $${SARIMA(0,1,3)\times(0,1,1)_{12}}$$ with $\theta_2 = 0$
+
+with $\theta_2 = 0$.
+
+The algebraic expression for the model being:
+
+$$
+(1-B)(1-B^{12})X_t =
+(1+1.3785B-0.4402B^3)(1-0.7783B^{12})Z_t
+$$
+
+where
+
+$$
+\hat{\sigma}_Z^2 = 0.3794
+$$
+
+## Forecasting
+
+With our final model, we will now forecast the atmospheric methane concentration for January through December 2024, then comparing it with the actual observations themselves. No transformations need, so original units are the same. We will try to forecast our test data using a 95% and 80 confidence interval as well, then compare to the actual data to see how well our model performed.
+
+
+
+```{r, echo=FALSE}
+# Forecasting 12 months ahead
+pred <- predict(fit1_fixed, n.ahead = 12)
+
+# 95% Prediction Intervals
+U95 <- pred$pred + 1.96*pred$se
+L95 <- pred$pred - 1.96*pred$se
+
+# 80% Prediction Intervals
+U80 <- pred$pred + qnorm(0.90)*pred$se
+L80 <- pred$pred - qnorm(0.90)*pred$se
+
+# Zoomed-in forecast plot
+plot(ch4,
+     xlim = c(2023, 2025),
+     ylim = range(window(ch4, start = c(2023,1)), L95, U95),
+     main = "Forecast of Methane Concentration",
+     xlab = "Year",
+     ylab = "Methane Concentration (ppb)")
+
+# Point forecasts
+lines(pred$pred, col = "red")
+points(pred$pred, col = "red", pch = 19)
+
+# 95% Prediction Intervals
+lines(U95, col = "blue", lty = 2)
+lines(L95, col = "blue", lty = 2)
+
+# 80% Prediction Intervals
+lines(U80, col = "green4", lty = 2)
+lines(L80, col = "green4", lty = 2)
+
+# Separate training and testing periods
+abline(v = 2024, lty = 3)
+
+legend("topleft",
+       legend = c("Actual Data", "Forecast", 
+                  "95% PI", "80% PI"),
+       col = c("black", "red", "blue", "green4"),
+       lty = c(1,1,2,2),
+       bty = "n")
+```
+
+Analyzing the graph we see that our forecast captured the trend in atmospheric methane concentration well. The predicted values themselves followed a very similar patter to those of the actual data. However the data does appear to be constantly higher than the actual observed data through 2024 and onwards. This indicates that the model is overestimating methane concentrations in general. It is worth mentioning the difference comparatively their overall concentration is smaller. The 95% prediction interval appears to contain all the test data, while the 80% prediction interval allows the test data to fall outside of it.
+
+# Forecast Accuracy
+
+```{r, echo=FALSE}
+# Forecast errors
+errors <- as.numeric(ch4_test) - as.numeric(pred$pred)
+
+# Mean Error
+mean(errors)
+
+# Mean Absolute Error
+mean(abs(errors))
+
+# Root Mean Squared Error
+sqrt(mean(errors^2))
+```
+
+The negative mean error indicates what the model shows visually as well, where our model overpredicts the methane concentrations by around 3.18 ppb on average. The Mean aboslute error being the same makes sense too since all our predictions were over the actual test data. The Root mean squared error being similar at 3.39 makes sense as well since our data is pretty consistently over to the point where it's not very large and we have predictions that don't make sense.
+
+
+## Conclusion
+
+To conclude, my goals were achieved of identifying a SARIMA model for the monthly global atmospheric methane concentration time series. Although the model in itself overestimated the methan concentrations, it was success ful capturing the overall trend and seasonal fluctuations. Putting my analysis in scale, my forecasting error for my model was off on average by 3.17, which given the testing period of approximately 1930 was 0.165% different from the actual value. The model I selected $${SARIMA(0,1,3)\times(0,1,1)_{12}}$$ was the best among the candidates, and passed all the diagnostic test except the Shapiro-Wilks test of normality. 
+
+The final fitted model is given belo, with a second nonseasonal average coefficient fixed at zeroL
+$$
+(1-B)(1-B^{12})X_t =
+(1+1.3785B-0.4402B^3)(1-0.7783B^{12})Z_t
+$$
+where $B$ is the backshift operator, and $Z_t$ is white noise, with estimated variance $\hat{\sigma}_Z^2 = 0.3794$.
+
+
+## References
+
+- NOAA Global Monitoring Laboratory. 
+  Trends in Atmospheric Methane (CH4).
+  https://gml.noaa.gov/ccgg/trends_ch4/
+
+- NOAA Global Monitoring Laboratory.
+  Global Monthly Mean Atmospheric Methane Data.
+  https://gml.noaa.gov/webdata/ccgg/trends/ch4/ch4_mm_gl.txt
+
+- PSTAT 174 Lecture Notes.
+
+- PSTAT 174 Lecture 15 Slides.
+
+## Appendix.
+```{r}
+#loading in data set
+url <- "https://gml.noaa.gov/webdata/ccgg/trends/ch4/ch4_mm_gl.txt"
+download.file(url, "ch4_mm_gl.txt")
+
+#creating table
+methane <- read.table("ch4_mm_gl.txt", comment.char = "#",
+                      col.names = c("year", "month", "decimal", "average",
+                                    "average_unc", "trend", "trend_unc"))
+#Creating subset of whole data
+methane <- subset(methane, year >= 2008 & year <= 2024)
+
+#creating time series
+ch4 <- ts(methane$average, start = c(2008, 1), frequency = 12)
+plot(ch4, main = " Monthly Global Atmospheric Methan Concentrations",
+     xlab = "Year", ylab = "Atmospheric methane (ppb)")
+
+# Training: January 2008 through December 2023
+ch4_train  <- window(ch4, end = c(2023, 12))
+
+# Testing: January through December 2024
+ch4_test  <- window(ch4, start = c(2024, 1))
+
+# plot training set
+plot(ch4_test, main = "Training Set Series Plot")
+fit <- lm(ch4_train ~ time(ch4_train))
+abline(fit, col = "red")
+abline(h=mean(ch4_test), col="blue")
+
+par(mfrow = c(1,2))
+
+# Histogram of training data
+hist(ch4_train,
+     col = "lightblue",
+     main = "Histogram of Training Data",
+     xlab = "Methane Concentration (ppb)")
+
+# ACF of training data
+acf(as.numeric(ch4_train),
+    lag.max = 50,
+    main = "ACF of Training Data")
+
+par(mfrow = c(1,1))
+
+ch4_decomp <- decompose(ch4_train, type = "additive")
+
+plot(ch4_decomp)
+
+#Variance Before differencing
+var(ch4_train)
+
+par(mfrow = c(1,2))
+
+# diff lag 12
+
+ch4_d12 <- diff(ch4_train, lag = 12)
+
+
+plot(ch4_d12, main = "X_t differenced at lag 12")
+fit_d12 <- lm(ch4_d12 ~ time(ch4_d12))
+abline(fit_d12, col = "red")
+abline(h=mean(ch4_d12), col="blue")
+# ACF plot
+acf(as.numeric(ch4_d12),
+    lag.max = 40,
+    main = "ACF After Lag 12")
+
+par(mfrow = c(1,1))
+
+# Mean and variance
+mean(ch4_d12)
+var(ch4_d12)
+
+#Regular Diffencing at lag 1
+ch4_d1 <- diff(ch4_d12, lag = 1)
+
+par(mfrow = c(1,2))
+
+
+# Time series plot
+plot(ch4_d1,
+     main = "Differencing at Lags 12 and 1",
+     xlab = "Time",
+     ylab = "Differenced Methane")
+
+# Trend and mean lines
+fit_d1 <- lm(ch4_d1 ~ time(ch4_d1))
+abline(fit_d1, col = "red")
+abline(h = mean(ch4_d1), col = "blue")
+
+# ACF
+acf(as.numeric(ch4_d1),
+    lag.max = 40,
+    main = "ACF After Lags 12 and 1")
+
+par(mfrow = c(1,1))
+
+# Compare mean and variance
+mean(ch4_d12)
+var(ch4_d12)
+
+mean(ch4_d1)
+var(ch4_d1)
+
+# Seasonal differencing twice
+ch4_d12_2 <- diff(ch4_d12, lag = 12)
+
+# Lag 12 once and lag 1 twice
+ch4_d2 <- diff(ch4_d1, lag = 1)
+
+# Lag 12 twice and lag 1 once
+ch4_d12_2_d1 <- diff(ch4_d12_2, lag = 1)
+
+# Lag 12 twice and lag 1 twice
+ch4_d12_2_d2 <- diff(ch4_d12_2_d1, lag = 1)
+
+# Compare variances
+var(ch4_d12_2)
+var(ch4_d2)
+var(ch4_d12_2_d1)
+var(ch4_d12_2_d2)
+
+# Check data looks roughly normal on histogram after differencing
+hist(ch4_d1, density = 20, breaks = 20, 
+     col = "light blue", xlab ="", 
+     main = "CH4 levels differenced at lags 12 and 1",
+     prob = TRUE)
+curve(dnorm(x, mean(ch4_d1), sqrt(var(ch4_d1))), add=TRUE)
+
+
+par(mfrow = c(1,2))
+
+# ACF of differenced data
+acf(as.numeric(ch4_d1),
+    lag.max = 40,
+    main = "ACF of Differenced CH4")
+
+# PACF of differenced data
+pacf(as.numeric(ch4_d1),
+     lag.max = 40,
+     main = "PACF of Differenced CH4")
+
+par(mfrow = c(1,1))
+
+library(qpcR)
+
+# Candidate 1
+fit1 <- arima(ch4_train,
+              order = c(0,1,3),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 2
+fit2 <- arima(ch4_train,
+              order = c(0,1,2),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 3
+fit3 <- arima(ch4_train,
+              order = c(0,1,1),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 4
+fit4 <- arima(ch4_train,
+              order = c(2,1,0),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 5
+fit5 <- arima(ch4_train,
+              order = c(3,1,0),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 6
+fit6 <- arima(ch4_train,
+              order = c(1,1,1),
+              seasonal = list(order = c(0,1,1), period = 12),
+              method = "ML")
+
+# Candidate 7
+fit7 <- arima(ch4_train,
+              order = c(0,1,3),
+              seasonal = list(order = c(1,1,0), period = 12),
+              method = "ML")
+
+# AICc comparison
+AICc(fit1)
+AICc(fit2)
+AICc(fit3)
+AICc(fit4)
+AICc(fit5)
+AICc(fit6)
+AICc(fit7)
+# Candidate 1
+fit1
+
+# Candidate 7
+fit7
+
+# Adjusted Candidate 1
+fit1_fixed <- arima(ch4_train,
+                   order = c(0,1,3),
+                   seasonal = list(order = c(0,1,1),
+                                   period = 12),
+                   fixed = c(NA, 0, NA, NA),
+                   method = "ML")
+
+fit1_fixed
+
+# Adjusted Candidate 7
+fit7_fixed <- arima(ch4_train,
+                   order = c(0,1,3),
+                   seasonal = list(order = c(1,1,0),
+                                   period = 12),
+                   fixed = c(NA, 0, NA, NA),
+                   method = "ML")
+
+fit7_fixed
+
+# Compare AICc
+AICc(fit1)
+AICc(fit1_fixed)
+
+AICc(fit7)
+AICc(fit7_fixed)
+
+source("plot.roots.R")
+
+# Nonseasonal MA roots of Candidate 1
+ma_roots1 <- polyroot(c(1, 1.3785, 0, -0.4402))
+
+ma_roots1
+Mod(ma_roots1)
+
+plot.roots(NULL, ma_roots1,
+           main = "MA Roots of Adjusted Candidate 1")
+
+#Nonseasonal MA roots of Candidate 7
+ma_roots7 <- polyroot(c(1, 1.3684, 0, -0.4342))
+
+ma_roots7
+Mod(ma_roots7)
+
+plot.roots(NULL, ma_roots7,
+           main = "MA Roots of Adjusted Candidate 7")
+res_1 <- residuals(fit1_fixed)
+
+par(mfrow = c(2,2))
+
+# Residual time series plot
+plot(res_1, main = "Residuals of Candidate 1",
+     ylab = "Residuals", xlab = "Time")
+
+# Trend and mean lines
+fit_res1 <- lm(res_1 ~ time(res_1))
+abline(fit_res1, col = "red")
+abline(h = mean(res_1), col = "blue")
+
+# Histogram with normal density curve
+hist(res_1, density = 20, breaks = 20,
+     col = "lightblue", prob = TRUE,
+     main = "Histogram of Residuals")
+
+m <- mean(res_1)
+std <- sqrt(var(res_1))
+
+curve(dnorm(x, m, std), add = TRUE)
+
+# Normal Q-Q plot
+qqnorm(res_1, main = "Normal Q-Q Plot")
+qqline(res_1, col = "red")
+
+par(mfrow = c(1,1))
+
+mean(res_1)
+var(res_1)
+
+par(mfrow = c(1,2))
+
+# Residual ACF
+acf(as.numeric(res_1),
+    lag.max = 40,
+    main = "ACF of Candidate 1 Residuals")
+
+# Residual PACF
+pacf(as.numeric(res_1),
+     lag.max = 40,
+     main = "PACF of Candidate 1 Residuals")
+
+par(mfrow = c(1,1))
+
+# Shapiro-Wilk test
+shapiro.test(res_1)
+
+# Box-Pierce test
+Box.test(res_1,
+         lag = 12,
+         type = "Box-Pierce",
+         fitdf = 3)
+
+# Ljung-Box test
+Box.test(res_1,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 3)
+
+# McLeod-Li test
+Box.test(res_1^2,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 0)
+
+
+# Extract residuals
+res_7 <- residuals(fit7_fixed)
+
+par(mfrow = c(2,2))
+
+# Residual time series plot
+plot(res_7,
+     main = "Residuals of Candidate 7",
+     ylab = "Residuals",
+     xlab = "Time")
+
+# Trend and mean lines
+fit_res7 <- lm(res_7 ~ time(res_7))
+abline(fit_res7, col = "red")
+abline(h = mean(res_7), col = "blue")
+
+# Histogram with normal density curve
+hist(res_7,
+     density = 20,
+     breaks = 20,
+     col = "lightblue",
+     prob = TRUE,
+     main = "Histogram of Residuals")
+
+m <- mean(res_7)
+std <- sqrt(var(res_7))
+
+curve(dnorm(x, m, std), add = TRUE)
+
+# Normal Q-Q plot
+qqnorm(res_7, main = "Normal Q-Q Plot")
+qqline(res_7, col = "red")
+
+par(mfrow = c(1,1))
+
+# Mean and variance
+mean(res_7)
+var(res_7)
+
+# Residual ACF and PACF
+par(mfrow = c(1,2))
+
+acf(as.numeric(res_7),
+    lag.max = 40,
+    main = "ACF of Candidate 7 Residuals")
+
+pacf(as.numeric(res_7),
+     lag.max = 40,
+     main = "PACF of Candidate 7 Residuals")
+
+par(mfrow = c(1,1))
+
+# Shapiro-Wilk test
+shapiro.test(res_7)
+
+# Box-Pierce test
+Box.test(res_7,
+         lag = 12,
+         type = "Box-Pierce",
+         fitdf = 3)
+
+# Ljung-Box test
+Box.test(res_7,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 3)
+
+# McLeod-Li test
+Box.test(res_7^2,
+         lag = 12,
+         type = "Ljung-Box",
+         fitdf = 0)
+
+
+# Yule-Walker estimation
+ar(res_7,
+   aic = TRUE,
+   order.max = NULL,
+   method = "yule-walker")
+
+# Forecasting 12 months ahead
+pred <- predict(fit1_fixed, n.ahead = 12)
+
+# 95% Prediction Intervals
+U95 <- pred$pred + 1.96*pred$se
+L95 <- pred$pred - 1.96*pred$se
+
+# 80% Prediction Intervals
+U80 <- pred$pred + qnorm(0.90)*pred$se
+L80 <- pred$pred - qnorm(0.90)*pred$se
+
+# Zoomed-in forecast plot
+plot(ch4,
+     xlim = c(2023, 2025),
+     ylim = range(window(ch4, start = c(2023,1)), L95, U95),
+     main = "Forecast of Methane Concentration",
+     xlab = "Year",
+     ylab = "Methane Concentration (ppb)")
+
+# Point forecasts
+lines(pred$pred, col = "red")
+points(pred$pred, col = "red", pch = 19)
+
+# 95% Prediction Intervals
+lines(U95, col = "blue", lty = 2)
+lines(L95, col = "blue", lty = 2)
+
+# 80% Prediction Intervals
+lines(U80, col = "green4", lty = 2)
+lines(L80, col = "green4", lty = 2)
+
+# Separate training and testing periods
+abline(v = 2024, lty = 3)
+
+legend("topleft",
+       legend = c("Actual Data", "Forecast", 
+                  "95% PI", "80% PI"),
+       col = c("black", "red", "blue", "green4"),
+       lty = c(1,1,2,2),
+       bty = "n")
+
+# Forecast errors
+errors <- as.numeric(ch4_test) - as.numeric(pred$pred)
+
+# Mean Error
+mean(errors)
+
+# Mean Absolute Error
+mean(abs(errors))
+
+# Root Mean Squared Error
+sqrt(mean(errors^2))
+
+```
+
+
+
